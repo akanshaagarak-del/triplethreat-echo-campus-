@@ -1,0 +1,6 @@
+{
+  "name": "ECHO — DSATM Campus Intelligence",
+  "description": "Interactive campus intelligence, issue-tracking, and duplicate-detection platform for DSATM Bengaluru.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
