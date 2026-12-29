@@ -89,7 +89,7 @@ export async function processImageFile(file: File): Promise<IssuePhoto> {
     el.src = rawDataUrl;
   });
 
-  const maxDim = 960;
+  const maxDim = 760;
   let { width, height } = img;
   if (width > maxDim || height > maxDim) {
     const ratio = Math.min(maxDim / width, maxDim / height);
@@ -113,16 +113,33 @@ export async function processImageFile(file: File): Promise<IssuePhoto> {
 
   ctx.drawImage(img, 0, 0, width, height);
 
-  const outputMime: IssuePhoto['mimeType'] =
-    file.type === 'image/png' && file.size < 250_000
+  let outputMime: IssuePhoto['mimeType'] =
+    file.type === 'image/png' && file.size < 180_000
       ? 'image/png'
       : 'image/jpeg';
-  const quality = outputMime === 'image/jpeg' ? 0.76 : 0.85;
-  const compressedDataUrl = canvas.toDataURL(outputMime, quality);
+  let quality = outputMime === 'image/jpeg' ? 0.72 : 0.85;
+  let compressedDataUrl = canvas.toDataURL(outputMime, quality);
+
+  // Ensure every real phone photo stays safely under Firestore's 350KB dataUrl limit
+  if (compressedDataUrl.length > 320_000) {
+    outputMime = 'image/jpeg';
+    for (const q of [0.62, 0.52, 0.42]) {
+      compressedDataUrl = canvas.toDataURL('image/jpeg', q);
+      if (compressedDataUrl.length <= 320_000) break;
+    }
+  }
+
+  if (compressedDataUrl.length > 340_000) {
+    const scale = 0.7;
+    canvas.width = Math.max(320, Math.round(width * scale));
+    canvas.height = Math.max(240, Math.round(height * scale));
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    compressedDataUrl = canvas.toDataURL('image/jpeg', 0.55);
+  }
 
   return {
     dataUrl: compressedDataUrl,
-    fileName: file.name,
+    fileName: file.name.slice(0, 160),
     mimeType: outputMime,
     sizeBytes: Math.round((compressedDataUrl.length * 3) / 4),
     uploadedAt: new Date().toISOString(),

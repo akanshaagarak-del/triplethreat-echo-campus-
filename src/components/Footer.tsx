@@ -7,8 +7,8 @@ export function Footer() {
           labeled <strong className="text-slate-200">Demo</strong> to
           distinguish them from student submissions.
         </p>
-        <p className="shrink-0 text-slate-500">
-          Saved locally in this browser (no cross-device sync).
+        <p className="shrink-0 text-emerald-400/90">
+          Synced live across all devices.
         </p>
       </div>
     </footer>

@@ -14,8 +14,19 @@ import {
   computeSeverity,
   suggestCategory,
 } from './utils/clustering';
-import { formatIssueId } from './utils/format';
 import { localEchoStorage } from './utils/storage';
+import { testConnection } from './utils/firebase';
+import {
+  clearAllFirestoreData,
+  confirmIssueInFirestore,
+  createIssueInFirestore,
+  deleteIssueInFirestore,
+  loadSamplesToFirestore,
+  subscribeToActivities,
+  subscribeToIssues,
+  updateIssueSeverityInFirestore,
+  updateIssueStatusInFirestore,
+} from './utils/firestoreSync';
 import { createSeedDatabaseState } from './data/sampleReports';
 import { Sidebar } from './components/Sidebar';
 import { MobileNavBar } from './components/MobileNavBar';
@@ -39,9 +50,16 @@ export default function App() {
   const [db, setDb] = useState<EchoDatabaseState>(() => {
     const saved = localEchoStorage.load();
     if (saved) return saved;
-    return createSeedDatabaseState();
+    return {
+      version: 2,
+      issues: [],
+      activities: [],
+      nextSequence: 1001,
+    };
   });
 
+  const [cloudReady, setCloudReady] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedMapIssueId, setSelectedMapIssueId] = useState<string | null>(null);
@@ -52,10 +70,59 @@ export default function App() {
 
   const toastTimerRef = useRef<number | null>(null);
 
-  // Persist every state change cleanly to localStorage
+  // Cache latest synced snapshot locally for instant startup on weak campus Wi-Fi
   useEffect(() => {
-    localEchoStorage.save(db);
-  }, [db]);
+    if (cloudReady) {
+      localEchoStorage.save(db);
+    }
+  }, [db, cloudReady]);
+
+  // Real-time cross-device Firestore listeners (single source of truth)
+  useEffect(() => {
+    let active = true;
+
+    testConnection().then((ok) => {
+      if (!active) return;
+      if (!ok) {
+        setCloudError('Offline — changes will sync when reconnected.');
+      }
+    });
+
+    const unsubIssues = subscribeToIssues(
+      (issues) => {
+        if (!active) return;
+        setCloudReady(true);
+        setCloudError(null);
+        setDb((prev) => ({
+          ...prev,
+          issues,
+        }));
+      },
+      () => {
+        if (!active) return;
+        setCloudError('Unable to reach live database. Showing cached view.');
+      }
+    );
+
+    const unsubActivities = subscribeToActivities(
+      (activities) => {
+        if (!active) return;
+        setDb((prev) => ({
+          ...prev,
+          activities,
+        }));
+      },
+      () => {
+        // Error already surfaced by issues listener
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubIssues();
+      unsubActivities();
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -147,7 +214,7 @@ export default function App() {
   );
 
   const handleCreateIssue = useCallback(
-    (payload: {
+    async (payload: {
       location: CampusLocationId;
       locationDetail?: string;
       category: Category;
@@ -156,62 +223,63 @@ export default function App() {
     }) => {
       const now = new Date().toISOString();
       const classified = suggestCategory(payload.description);
-      const id = formatIssueId(db.nextSequence);
       const severity = computeSeverity(1, classified.safetyEscalated);
 
-      const newIssue: IssueReport = {
-        id,
-        location: payload.location,
-        locationDetail: payload.locationDetail,
-        category: payload.category,
-        description: payload.description,
-        normalizedText: classified.normalizedText,
-        matchedKeywords: classified.matchedKeywords,
-        matchType: classified.matchType === 'fallback' ? 'manual' : classified.matchType,
-        severity,
-        safetyEscalated: classified.safetyEscalated,
-        status: 'Reported',
-        confirmations: 1,
-        confirmedBy: [clientId],
-        photo: payload.photo,
-        isSample: false,
-        createdAt: now,
-        updatedAt: now,
-      };
+      try {
+        const created = await createIssueInFirestore(
+          (id) => ({
+            id,
+            location: payload.location,
+            locationDetail: payload.locationDetail,
+            category: payload.category,
+            description: payload.description,
+            normalizedText: classified.normalizedText,
+            matchedKeywords: classified.matchedKeywords,
+            matchType: classified.matchType === 'fallback' ? 'manual' : classified.matchType,
+            severity,
+            safetyEscalated: classified.safetyEscalated,
+            status: 'Reported',
+            confirmations: 1,
+            confirmedBy: [clientId],
+            photo: payload.photo,
+            isSample: false,
+            createdAt: now,
+            updatedAt: now,
+          }),
+          (issue) => ({
+            id: `act-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+            issueId: issue.id,
+            type: 'reported',
+            location: issue.location,
+            category: issue.category,
+            message: `New ${issue.category.toLowerCase()} report submitted at ${issue.location}${issue.photo ? ' with photo' : ''}`,
+            timestamp: now,
+          })
+        );
 
-      const activity: ActivityEvent = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        issueId: id,
-        type: 'reported',
-        location: payload.location,
-        category: payload.category,
-        message: `New ${payload.category.toLowerCase()} report submitted at ${payload.location}${payload.photo ? ' with photo' : ''}`,
-        timestamp: now,
-      };
+        setActiveTab('dashboard');
+        setSelectedMapIssueId(created.id);
 
-      setDb((prev) => ({
-        version: 2,
-        issues: [newIssue, ...prev.issues],
-        activities: [activity, ...prev.activities].slice(0, 50),
-        nextSequence: prev.nextSequence + 1,
-      }));
-
-      setActiveTab('dashboard');
-      setSelectedMapIssueId(id);
-
-      showToast(
-        classified.safetyEscalated
-          ? `Safety issue ${id} logged as Critical`
-          : `Report ${id} submitted at ${payload.location}`,
-        'Plotted live on the DSATM campus map and dashboard.',
-        classified.safetyEscalated ? 'warning' : 'success'
-      );
+        showToast(
+          classified.safetyEscalated
+            ? `Safety issue ${created.id} logged as Critical`
+            : `Report ${created.id} submitted at ${payload.location}`,
+          'Synced live across all devices and plotted on the DSATM map.',
+          classified.safetyEscalated ? 'warning' : 'success'
+        );
+      } catch {
+        showToast(
+          'Could not submit report',
+          'Please check your internet connection and try again.',
+          'warning'
+        );
+      }
     },
-    [clientId, db.nextSequence, showToast]
+    [clientId, showToast]
   );
 
   const handleConfirmIssue = useCallback(
-    (issueId: string) => {
+    async (issueId: string) => {
       const target = db.issues.find((i) => i.id === issueId);
       if (!target) return;
 
@@ -224,199 +292,166 @@ export default function App() {
         return;
       }
 
-      const now = new Date().toISOString();
-      const nextConfirmations = target.confirmations + 1;
-      const nextSeverity = target.safetyEscalated
-        ? 'Critical'
-        : target.severity === 'Critical'
-          ? 'Critical'
-          : computeSeverity(nextConfirmations, false);
+      try {
+        const result = await confirmIssueInFirestore(
+          issueId,
+          clientId,
+          (nextCount, existing) =>
+            existing.safetyEscalated
+              ? 'Critical'
+              : existing.severity === 'Critical'
+                ? 'Critical'
+                : computeSeverity(nextCount, false)
+        );
+        if (!result) return;
 
-      const activity: ActivityEvent = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        issueId,
-        type: 'confirmed',
-        location: target.location,
-        category: target.category,
-        message: `+1 confirmation added to ${target.category} at ${target.location} (${nextConfirmations} affected)`,
-        timestamp: now,
-      };
+        if (result.alreadyConfirmed) {
+          showToast(
+            'Already confirmed',
+            `You have already added +1 to ${issueId}.`,
+            'info'
+          );
+          return;
+        }
 
-      setDb((prev) => ({
-        ...prev,
-        issues: prev.issues.map((i) =>
-          i.id === issueId
-            ? {
-                ...i,
-                confirmations: nextConfirmations,
-                confirmedBy: [...i.confirmedBy, clientId],
-                severity: nextSeverity,
-                updatedAt: now,
-                lastConfirmedAt: now,
-              }
-            : i
-        ),
-        activities: [activity, ...prev.activities].slice(0, 50),
-      }));
+        setSelectedMapIssueId(issueId);
+        if (activeTab === 'report') {
+          setActiveTab('dashboard');
+        }
 
-      setSelectedMapIssueId(issueId);
-      if (activeTab === 'report') {
-        setActiveTab('dashboard');
+        showToast(
+          `+1 recorded for ${issueId}`,
+          `${target.location} now has ${result.nextCount} student confirmations${
+            result.nextSeverity !== target.severity
+              ? ` · Escalated to ${result.nextSeverity}`
+              : ''
+          }.`,
+          'success'
+        );
+      } catch {
+        showToast(
+          'Confirmation failed',
+          'Please check your connection and try again.',
+          'warning'
+        );
       }
-
-      showToast(
-        `+1 recorded for ${issueId}`,
-        `${target.location} now has ${nextConfirmations} student confirmations${
-          nextSeverity !== target.severity ? ` · Escalated to ${nextSeverity}` : ''
-        }.`,
-        'success'
-      );
     },
     [db.issues, clientId, activeTab, showToast]
   );
 
   const handleUpdateStatus = useCallback(
-    (issueId: string, status: Status) => {
+    async (issueId: string, status: Status) => {
       const target = db.issues.find((i) => i.id === issueId);
       if (!target || target.status === status) return;
 
-      const now = new Date().toISOString();
-      const isResolved = status === 'Resolved';
-
-      const activity: ActivityEvent = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        issueId,
-        type: isResolved ? 'resolved' : 'status_changed',
-        location: target.location,
-        category: target.category,
-        message: isResolved
-          ? `${target.category} at ${target.location} marked as Resolved`
-          : `${issueId} status updated to ${status}`,
-        timestamp: now,
-      };
-
-      setDb((prev) => ({
-        ...prev,
-        issues: prev.issues.map((i) =>
-          i.id === issueId
-            ? {
-                ...i,
-                status,
-                updatedAt: now,
-                resolvedAt: isResolved ? now : undefined,
-              }
-            : i
-        ),
-        activities: [activity, ...prev.activities].slice(0, 50),
-      }));
-
-      showToast(
-        `${issueId} marked as ${status}`,
-        'Map hotspot indicator and dashboard stats updated.',
-        'info'
-      );
+      try {
+        await updateIssueStatusInFirestore(target, status);
+        showToast(
+          `${issueId} marked as ${status}`,
+          'Updated live across all devices.',
+          'info'
+        );
+      } catch {
+        showToast(
+          'Could not update status',
+          'Please check your connection and try again.',
+          'warning'
+        );
+      }
     },
     [db.issues, showToast]
   );
 
   const handleUpdateSeverity = useCallback(
-    (issueId: string, severity: Severity) => {
+    async (issueId: string, severity: Severity) => {
       const target = db.issues.find((i) => i.id === issueId);
       if (!target || target.severity === severity) return;
 
-      const now = new Date().toISOString();
-      const activity: ActivityEvent = {
-        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        issueId,
-        type: 'severity_changed',
-        location: target.location,
-        category: target.category,
-        message: `${issueId} severity updated from ${target.severity} to ${severity}`,
-        timestamp: now,
-      };
-
-      setDb((prev) => ({
-        ...prev,
-        issues: prev.issues.map((i) =>
-          i.id === issueId
-            ? {
-                ...i,
-                severity,
-                safetyEscalated: severity === 'Critical' ? i.safetyEscalated : false,
-                updatedAt: now,
-              }
-            : i
-        ),
-        activities: [activity, ...prev.activities].slice(0, 50),
-      }));
-
-      showToast(
-        `${issueId} severity set to ${severity}`,
-        'Map marker color and severity breakdown updated.',
-        'info'
-      );
+      try {
+        await updateIssueSeverityInFirestore(target, severity);
+        showToast(
+          `${issueId} severity set to ${severity}`,
+          'Updated live across all devices.',
+          'info'
+        );
+      } catch {
+        showToast(
+          'Could not update severity',
+          'Please check your connection and try again.',
+          'warning'
+        );
+      }
     },
     [db.issues, showToast]
   );
 
-  const handleConfirmDelete = useCallback(() => {
+  const handleConfirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
     const deletedId = pendingDelete.id;
-
-    setDb((prev) => ({
-      ...prev,
-      issues: prev.issues.filter((i) => i.id !== deletedId),
-      activities: prev.activities.filter((a) => a.issueId !== deletedId),
-    }));
-
-    if (selectedMapIssueId === deletedId) setSelectedMapIssueId(null);
-    if (drawerIssueId === deletedId) setDrawerIssueId(null);
     setPendingDelete(null);
 
-    showToast(
-      `Deleted ${deletedId}`,
-      'Dashboard statistics and campus map recalculated.',
-      'info'
-    );
-  }, [pendingDelete, selectedMapIssueId, drawerIssueId, showToast]);
+    try {
+      await deleteIssueInFirestore(deletedId, db.activities);
+      if (selectedMapIssueId === deletedId) setSelectedMapIssueId(null);
+      if (drawerIssueId === deletedId) setDrawerIssueId(null);
 
-  const handleLoadSamples = useCallback(() => {
+      showToast(
+        `Deleted ${deletedId}`,
+        'Removed across all devices and dashboard stats updated.',
+        'info'
+      );
+    } catch {
+      showToast(
+        'Could not delete issue',
+        'Please check your connection and try again.',
+        'warning'
+      );
+    }
+  }, [pendingDelete, db.activities, selectedMapIssueId, drawerIssueId, showToast]);
+
+  const handleLoadSamples = useCallback(async () => {
     const seed = createSeedDatabaseState();
-    setDb((prev) => {
-      const existingKeys = new Set(prev.issues.map((i) => i.sampleKey).filter(Boolean));
-      const newSeeds = seed.issues.filter((s) => s.sampleKey && !existingKeys.has(s.sampleKey));
-      if (newSeeds.length === 0) return prev;
-      return {
-        version: 2,
-        issues: [...prev.issues, ...newSeeds],
-        activities: [...seed.activities, ...prev.activities].slice(0, 50),
-        nextSequence: Math.max(prev.nextSequence, seed.nextSequence),
-      };
-    });
-    setActiveTab('dashboard');
-    showToast(
-      'Demo data loaded',
-      'Illustrative reports are labeled Demo across the 11 DSATM buildings.',
-      'info'
-    );
-  }, [showToast]);
+    try {
+      const added = await loadSamplesToFirestore(
+        db.issues,
+        seed.issues,
+        seed.activities,
+        seed.nextSequence
+      );
+      setActiveTab('dashboard');
+      showToast(
+        added > 0 ? 'Demo data synced live' : 'Demo data already loaded',
+        'Illustrative reports are labeled Demo across the 11 DSATM buildings.',
+        'info'
+      );
+    } catch {
+      showToast(
+        'Could not load demo data',
+        'Please check your connection and try again.',
+        'warning'
+      );
+    }
+  }, [db.issues, showToast]);
 
-  const handleConfirmReset = useCallback(() => {
-    localEchoStorage.clear();
-    setDb({
-      version: 2,
-      issues: [],
-      activities: [],
-      nextSequence: 1001,
-    });
-    setSelectedMapIssueId(null);
-    setDrawerIssueId(null);
+  const handleConfirmReset = useCallback(async () => {
     setResetDialogOpen(false);
-    showToast(
-      'All local data cleared',
-      'Browser storage reset. Submit a new issue or load demo data.',
-      'info'
-    );
+    try {
+      await clearAllFirestoreData();
+      localEchoStorage.clear();
+      setSelectedMapIssueId(null);
+      setDrawerIssueId(null);
+      showToast(
+        'All synced data cleared',
+        'Submit a new issue or load demo data to repopulate all devices.',
+        'info'
+      );
+    } catch {
+      showToast(
+        'Could not clear data',
+        'Please check your connection and try again.',
+        'warning'
+      );
+    }
   }, [showToast]);
 
   return (
@@ -446,6 +481,12 @@ export default function App() {
         />
 
         <main className="w-full flex-1 space-y-5 px-3.5 py-4 sm:space-y-6 sm:px-6 sm:py-6 lg:px-8">
+          {cloudError && (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-950/35 px-4 py-2.5 text-xs text-amber-200">
+              {cloudError}
+            </div>
+          )}
+
           {/* CAMPUS OVERVIEW (DASHBOARD) */}
           {activeTab === 'dashboard' && (
             <>

@@ -1,0 +1,264 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 80
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isApprovedLocation(loc) {
+      return loc in [
+        'A Block',
+        'B Block',
+        'M Block',
+        'C Block',
+        'Girls Hostel',
+        'Boys Hostel 1',
+        'Boys Hostel 2',
+        'Canteen',
+        'Library',
+        'Activity Center',
+        'Auditorium'
+      ];
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'Water Supply',
+        'Electricity',
+        'Wi-Fi & Internet',
+        'Cleanliness',
+        'Washroom Maintenance',
+        'Infrastructure',
+        'Classroom Maintenance',
+        'Other'
+      ];
+    }
+
+    function isValidSeverity(sev) {
+      return sev in ['Critical', 'High', 'Medium'];
+    }
+
+    function isValidStatus(st) {
+      return st in ['Reported', 'Under Review', 'In Progress', 'Resolved'];
+    }
+
+    function isValidPhoto(photo) {
+      return photo is map
+        && photo.keys().hasAll(['dataUrl', 'fileName', 'mimeType', 'sizeBytes', 'uploadedAt'])
+        && photo.keys().hasOnly(['dataUrl', 'fileName', 'mimeType', 'sizeBytes', 'uploadedAt'])
+        && photo.dataUrl is string
+        && photo.dataUrl.size() >= 10
+        && photo.dataUrl.size() <= 350000
+        && photo.fileName is string
+        && photo.fileName.size() >= 1
+        && photo.fileName.size() <= 160
+        && photo.mimeType in ['image/jpeg', 'image/png', 'image/webp']
+        && (photo.sizeBytes is int || photo.sizeBytes is float)
+        && photo.sizeBytes >= 0
+        && photo.sizeBytes <= 5242880
+        && photo.uploadedAt is string
+        && photo.uploadedAt.size() >= 10
+        && photo.uploadedAt.size() <= 64;
+    }
+
+    function isValidIssue(data) {
+      return data is map
+        && data.keys().hasAll([
+          'id',
+          'location',
+          'category',
+          'description',
+          'normalizedText',
+          'matchedKeywords',
+          'matchType',
+          'severity',
+          'safetyEscalated',
+          'status',
+          'confirmations',
+          'confirmedBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'location',
+          'locationDetail',
+          'category',
+          'description',
+          'normalizedText',
+          'matchedKeywords',
+          'matchType',
+          'severity',
+          'safetyEscalated',
+          'status',
+          'confirmations',
+          'confirmedBy',
+          'photo',
+          'isSample',
+          'sampleKey',
+          'createdAt',
+          'updatedAt',
+          'resolvedAt',
+          'lastConfirmedAt'
+        ])
+        && isValidId(data.id)
+        && isApprovedLocation(data.location)
+        && (!('locationDetail' in data) || (data.locationDetail is string && data.locationDetail.size() <= 120))
+        && isValidCategory(data.category)
+        && data.description is string
+        && data.description.size() >= 3
+        && data.description.size() <= 1000
+        && data.normalizedText is string
+        && data.normalizedText.size() <= 1200
+        && data.matchedKeywords is list
+        && data.matchedKeywords.size() <= 20
+        && (data.matchedKeywords.size() == 0 || (data.matchedKeywords[0] is string && data.matchedKeywords[0].size() <= 64))
+        && data.matchType in ['manual', 'phrase', 'keyword', 'fallback']
+        && isValidSeverity(data.severity)
+        && data.safetyEscalated is bool
+        && isValidStatus(data.status)
+        && data.confirmations is int
+        && data.confirmations >= 1
+        && data.confirmations <= 10000
+        && data.confirmedBy is list
+        && data.confirmedBy.size() <= 500
+        && (data.confirmedBy.size() == 0 || (data.confirmedBy[0] is string && data.confirmedBy[0].size() <= 80))
+        && (!('photo' in data) || isValidPhoto(data.photo))
+        && (!('isSample' in data) || data.isSample is bool)
+        && (!('sampleKey' in data) || (data.sampleKey is string && data.sampleKey.size() <= 80))
+        && data.createdAt is string
+        && data.createdAt.size() >= 10
+        && data.createdAt.size() <= 64
+        && data.updatedAt is string
+        && data.updatedAt.size() >= 10
+        && data.updatedAt.size() <= 64
+        && (!('resolvedAt' in data) || (data.resolvedAt is string && data.resolvedAt.size() <= 64))
+        && (!('lastConfirmedAt' in data) || (data.lastConfirmedAt is string && data.lastConfirmedAt.size() <= 64));
+    }
+
+    function isValidActivity(data) {
+      return data is map
+        && data.keys().hasAll(['id', 'issueId', 'type', 'location', 'category', 'message', 'timestamp'])
+        && data.keys().hasOnly(['id', 'issueId', 'type', 'location', 'category', 'message', 'timestamp'])
+        && isValidId(data.id)
+        && isValidId(data.issueId)
+        && data.type in ['reported', 'confirmed', 'status_changed', 'severity_changed', 'resolved']
+        && isApprovedLocation(data.location)
+        && isValidCategory(data.category)
+        && data.message is string
+        && data.message.size() >= 1
+        && data.message.size() <= 300
+        && data.timestamp is string
+        && data.timestamp.size() >= 10
+        && data.timestamp.size() <= 64;
+    }
+
+    function isValidMeta(data) {
+      return data is map
+        && data.keys().hasAll(['nextSequence'])
+        && data.keys().hasOnly(['nextSequence'])
+        && data.nextSequence is int
+        && data.nextSequence >= 1001
+        && data.nextSequence <= 100000000;
+    }
+
+    // ---------- Connection Check Document (read-only) ----------
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // ---------- Shared Issues Collection (Anonymous Campus Intelligence, Zero PII) ----------
+    match /issues/{issueId} {
+      // Public anonymous campus board — no PII is stored in this collection.
+      allow get: if isValidId(issueId);
+      allow list: if isApprovedLocation(resource.data.location);
+
+      allow create: if isValidId(issueId)
+        && isValidIssue(incoming())
+        && incoming().id == issueId
+        && (incoming().confirmations == 1 || incoming().isSample == true);
+
+      allow update: if isValidId(issueId)
+        && isValidIssue(incoming())
+        && incoming().id == existing().id
+        && incoming().location == existing().location
+        && incoming().category == existing().category
+        && incoming().description == existing().description
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Student +1 Confirmation
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'confirmations',
+              'confirmedBy',
+              'severity',
+              'updatedAt',
+              'lastConfirmedAt'
+            ])
+            && incoming().confirmations == existing().confirmations + 1
+            && incoming().confirmedBy.size() <= existing().confirmedBy.size() + 1
+          )
+          // Action 2: Resolution Status Update
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'updatedAt',
+              'resolvedAt'
+            ])
+          )
+          // Action 3: Severity Level Update
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'severity',
+              'safetyEscalated',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(issueId);
+    }
+
+    // ---------- Shared Activity Feed (Anonymous, Zero PII) ----------
+    match /activities/{activityId} {
+      allow get: if isValidId(activityId);
+      allow list: if isApprovedLocation(resource.data.location);
+      allow create: if isValidId(activityId)
+        && isValidActivity(incoming())
+        && incoming().id == activityId;
+      allow update: if false;
+      allow delete: if isValidId(activityId);
+    }
+
+    // ---------- Sequence Counter Metadata ----------
+    match /meta/{metaId} {
+      allow get: if metaId == 'echo_state';
+      allow list: if false;
+      allow create: if metaId == 'echo_state' && isValidMeta(incoming());
+      allow update: if metaId == 'echo_state'
+        && isValidMeta(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nextSequence'])
+        && incoming().nextSequence >= existing().nextSequence
+        && incoming().nextSequence <= existing().nextSequence + 50;
+      allow delete: if false;
+    }
+  }
+}

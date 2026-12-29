@@ -73,20 +73,14 @@ export function AboutView() {
             </div>
             <div>
               <h3 className="text-sm font-semibold text-white">
-                Browser-Local Persistence (Backend-Ready)
+                Real-Time Cross-Device Cloud Sync
               </h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                For this hackathon demo, issues, photos, confirmations, and
-                statuses persist in{' '}
-                <code className="rounded bg-[#0B1222] px-1.5 py-0.5 font-mono text-cyan-300">
-                  localStorage
-                </code>
-                . Data does not sync across separate phones or browsers. The
-                storage adapter interface in{' '}
-                <code className="rounded bg-[#0B1222] px-1.5 py-0.5 font-mono text-cyan-300">
-                  storage.ts
-                </code>{' '}
-                is ready to swap in Firebase Firestore or Supabase.
+                Issues, photos, <strong className="text-cyan-400">+1</strong>{' '}
+                confirmations, and status updates sync live in real time across
+                all phones, tablets, and laptops via Firebase Firestore. Local
+                browser storage is used only as an offline cache and to keep an
+                anonymous voting ID per device.
               </p>
             </div>
           </div>

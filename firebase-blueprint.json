@@ -1,0 +1,250 @@
+{
+  "entities": {
+    "IssuePhoto": {
+      "title": "IssuePhoto",
+      "description": "Compressed client-side photo evidence attached to a campus issue report.",
+      "type": "object",
+      "properties": {
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "description": "Compressed image data URL (JPEG/PNG/WEBP/SVG demo)."
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/jpeg", "image/png", "image/webp"]
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "uploadedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 64
+        }
+      },
+      "required": ["dataUrl", "fileName", "mimeType", "sizeBytes", "uploadedAt"]
+    },
+    "IssueReport": {
+      "title": "IssueReport",
+      "description": "A single campus issue report synced live across all phones and laptops for DSATM Bengaluru.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64
+        },
+        "location": {
+          "type": "string",
+          "enum": [
+            "A Block",
+            "B Block",
+            "M Block",
+            "C Block",
+            "Girls Hostel",
+            "Boys Hostel 1",
+            "Boys Hostel 2",
+            "Canteen",
+            "Library",
+            "Activity Center",
+            "Auditorium"
+          ]
+        },
+        "locationDetail": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Water Supply",
+            "Electricity",
+            "Wi-Fi & Internet",
+            "Cleanliness",
+            "Washroom Maintenance",
+            "Infrastructure",
+            "Classroom Maintenance",
+            "Other"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 1000
+        },
+        "normalizedText": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "matchedKeywords": {
+          "type": "array",
+          "description": "Up to 20 keywords matched during classification."
+        },
+        "matchType": {
+          "type": "string",
+          "enum": ["manual", "phrase", "keyword", "fallback"]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["Critical", "High", "Medium"]
+        },
+        "safetyEscalated": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Reported", "Under Review", "In Progress", "Resolved"]
+        },
+        "confirmations": {
+          "type": "number"
+        },
+        "confirmedBy": {
+          "type": "array",
+          "description": "Anonymous client IDs preventing duplicate +1 votes from the same browser (max 500)."
+        },
+        "photo": {
+          "$ref": "#/entities/IssuePhoto"
+        },
+        "isSample": {
+          "type": "boolean"
+        },
+        "sampleKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 64
+        },
+        "resolvedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "lastConfirmedAt": {
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "location",
+        "category",
+        "description",
+        "normalizedText",
+        "matchedKeywords",
+        "matchType",
+        "severity",
+        "safetyEscalated",
+        "status",
+        "confirmations",
+        "confirmedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityEvent": {
+      "title": "ActivityEvent",
+      "description": "Audit/activity event shown in the live Recent Activity feed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 80
+        },
+        "issueId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 64
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "reported",
+            "confirmed",
+            "status_changed",
+            "severity_changed",
+            "resolved"
+          ]
+        },
+        "location": {
+          "type": "string",
+          "enum": [
+            "A Block",
+            "B Block",
+            "M Block",
+            "C Block",
+            "Girls Hostel",
+            "Boys Hostel 1",
+            "Boys Hostel 2",
+            "Canteen",
+            "Library",
+            "Activity Center",
+            "Auditorium"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Water Supply",
+            "Electricity",
+            "Wi-Fi & Internet",
+            "Cleanliness",
+            "Washroom Maintenance",
+            "Infrastructure",
+            "Classroom Maintenance",
+            "Other"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "timestamp": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 64
+        }
+      },
+      "required": ["id", "issueId", "type", "location", "category", "message", "timestamp"]
+    },
+    "EchoMeta": {
+      "title": "EchoMeta",
+      "description": "Shared sequence counter for generating readable ECHO-XXXX report IDs without cross-device collisions.",
+      "type": "object",
+      "properties": {
+        "nextSequence": {
+          "type": "number"
+        }
+      },
+      "required": ["nextSequence"]
+    }
+  },
+  "firestore": {
+    "/issues/{issueId}": {
+      "schema": { "$ref": "#/entities/IssueReport" },
+      "description": "Shared real-time campus issue reports across all DSATM devices."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityEvent" },
+      "description": "Recent activity feed entries synced across devices."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/EchoMeta" },
+      "description": "Shared counter metadata document (echo_state)."
+    }
+  }
+}

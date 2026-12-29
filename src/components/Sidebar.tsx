@@ -199,8 +199,8 @@ function SidebarContent({
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
           <div>
             <p className="font-medium text-slate-200">DSATM Bengaluru</p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
-              Saved locally in this browser.
+            <p className="mt-0.5 text-[11px] text-emerald-400/90">
+              Live synced across devices.
             </p>
           </div>
         </div>
